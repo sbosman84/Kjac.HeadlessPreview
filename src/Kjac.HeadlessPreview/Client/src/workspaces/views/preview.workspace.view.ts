@@ -2,7 +2,7 @@ import {UmbLitElement} from '@umbraco-cms/backoffice/lit-element';
 import {css, customElement, html, nothing, query, repeat, state, when} from '@umbraco-cms/backoffice/external/lit';
 import {UMB_DOCUMENT_WORKSPACE_CONTEXT, UmbDocumentWorkspaceContext} from '@umbraco-cms/backoffice/document';
 import {UmbEntityUnique} from '@umbraco-cms/backoffice/entity';
-import {ActiveVariant} from '@umbraco-cms/backoffice/workspace';
+import type {UmbActiveVariant} from '@umbraco-cms/backoffice/workspace';
 import {UMB_INVARIANT_CULTURE} from '@umbraco-cms/backoffice/variant';
 import {HEADLESS_PREVIEW_CONTEXT_TOKEN, WorkspaceContext} from '../contexts/workspace.context.ts';
 import {PreviewDevice} from '../../models/previewDevice.ts';
@@ -17,7 +17,7 @@ export default class PreviewWorkspaceViewElement extends UmbLitElement {
     private _documentId?: UmbEntityUnique;
     private _documentTypeId?: UmbEntityUnique;
     private _webSocket?: WebSocket;
-    private _activeVariant?: ActiveVariant;
+    private _activeVariant?: UmbActiveVariant;
     private _workspaceContext?: WorkspaceContext;
     private _documentWorkspaceContext?: UmbDocumentWorkspaceContext;
     private _iframe?: HTMLIFrameElement;
@@ -120,8 +120,9 @@ export default class PreviewWorkspaceViewElement extends UmbLitElement {
                 this.observe(instance.splitView.activeVariantsInfo, async (activeVariants) => {
                     const activeVariant = activeVariants.length ? activeVariants[0] : undefined;
                     this._activeVariant = activeVariant && knownVariants.find(variant =>
-                        (variant.culture === activeVariant.culture || variant.culture === null && activeVariant.culture === UMB_INVARIANT_CULTURE)
-                        && variant.segment === activeVariant.segment
+                        // Umbraco 19 document variants no longer carry a segment, so a known variant is matched on culture alone;
+                        // the active segment is still passed on to the preview URL info endpoint.
+                        variant.culture === activeVariant.culture || variant.culture === null && activeVariant.culture === UMB_INVARIANT_CULTURE
                     )
                         ? activeVariant
                         : undefined;

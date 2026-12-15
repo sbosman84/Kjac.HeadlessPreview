@@ -1,16 +1,12 @@
-using Asp.Versioning;
+using System.Text.Json.Serialization.Metadata;
 using Kjac.HeadlessPreview.Models.Configuration;
 using Kjac.HeadlessPreview.Services;
-using Microsoft.AspNetCore.Mvc.ApiExplorer;
-using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.OpenApi;
-using Swashbuckle.AspNetCore.SwaggerGen;
+using Umbraco.Cms.Api.Common.OpenApi;
+using Umbraco.Cms.Api.Management.OpenApi;
 using Umbraco.Cms.Core.Composing;
 using Umbraco.Cms.Core.DependencyInjection;
-using Umbraco.Cms.Api.Management.OpenApi;
-using Umbraco.Cms.Api.Common.OpenApi;
 using Umbraco.Extensions;
 
 namespace Kjac.HeadlessPreview.Composers
@@ -19,49 +15,49 @@ namespace Kjac.HeadlessPreview.Composers
     {
         public void Compose(IUmbracoBuilder builder)
         {
-            builder.Services.AddSingleton<ISchemaIdHandler, HeadlessPreviewSchemaIdHandler>();
-            builder.Services.AddSingleton<IOperationIdHandler, HeadlessPreviewOperationIdHandler>();
             builder.Services.AddUnique<IDocumentPreviewService, NoopDocumentPreviewService>();
             builder.Services.AddUnique<IDocumentTypePreviewService, ConfigurableDocumentTypePreviewService>();
-            builder.Services.ConfigureOptions<HeadlessPreviewSwaggerGenOptions>();
             builder.Services.Configure<HeadlessPreviewConfiguration>(
                 builder.Config.GetSection(nameof(HeadlessPreview))
             );
+
+            // Umbraco 18+ generates OpenAPI documents with Microsoft.AspNetCore.OpenApi instead of Swashbuckle.
+            // The document builder applies Umbraco's operation IDs, tagging and [MapToApi] filtering; the backoffice
+            // authentication replaces the former BackOfficeSecurityRequirementsOperationFilterBase.
+            builder.AddBackOfficeOpenApiDocument(
+                Constants.ApiName,
+                document => document
+                    .WithTitle("Headless Preview API")
+                    .WithBackOfficeAuthentication()
+                    .ConfigureOpenApiOptions(ConfigureOpenApiOptions));
         }
 
-        private class HeadlessPreviewSwaggerGenOptions : IConfigureOptions<SwaggerGenOptions>
+        private static void ConfigureOpenApiOptions(OpenApiOptions options)
         {
-            public void Configure(SwaggerGenOptions options)
+            options.AddDocumentTransformer((document, _, _) =>
             {
-                options.SwaggerDoc(
-                    Constants.ApiName,
-                    new OpenApiInfo { Title = "Headless Preview API", Version = "1.0" }
-                );
+                document.Info.Version = "1.0";
+                return Task.CompletedTask;
+            });
 
-                options.OperationFilter<HeadlessPreviewOperationSecurityFilter>();
-            }
+            // Umbraco only applies its schema naming (e.g. the "Model" postfix) to its own types; this keeps the
+            // schema names of the package's own models as they were with the former SchemaIdHandler.
+            options.CreateSchemaReferenceId = CreateSchemaReferenceId;
         }
 
-        private class HeadlessPreviewOperationSecurityFilter : BackOfficeSecurityRequirementsOperationFilterBase
+        private static string? CreateSchemaReferenceId(JsonTypeInfo jsonTypeInfo)
         {
-            protected override string ApiName => Constants.ApiName;
-        }
-
-        private class HeadlessPreviewSchemaIdHandler : SchemaIdHandler
-        {
-            public override bool CanHandle(Type type)
-                => type.Namespace?.StartsWith("Kjac.HeadlessPreview") is true;
-        }
-
-        private class HeadlessPreviewOperationIdHandler : OperationIdHandler
-        {
-            public HeadlessPreviewOperationIdHandler(IOptions<ApiVersioningOptions> apiVersioningOptions)
-                : base(apiVersioningOptions)
+            var defaultSchemaReferenceId = OpenApiOptions.CreateDefaultSchemaReferenceId(jsonTypeInfo);
+            if (defaultSchemaReferenceId is null)
             {
+                return null;
             }
 
-            protected override bool CanHandle(ApiDescription apiDescription, ControllerActionDescriptor controllerActionDescriptor)
-                => controllerActionDescriptor.ControllerTypeInfo.Namespace?.StartsWith("Kjac.HeadlessPreview") is true;
+            Type targetType = Nullable.GetUnderlyingType(jsonTypeInfo.Type) ?? jsonTypeInfo.Type;
+            return targetType.Namespace?.StartsWith("Kjac.HeadlessPreview") is true
+                   || targetType.Namespace?.StartsWith("Umbraco.Cms") is true
+                ? UmbracoSchemaIdGenerator.Generate(targetType)
+                : defaultSchemaReferenceId;
         }
     }
 }
